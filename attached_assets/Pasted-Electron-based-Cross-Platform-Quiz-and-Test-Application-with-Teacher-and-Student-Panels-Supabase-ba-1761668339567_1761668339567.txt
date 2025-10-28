@@ -1,0 +1,78 @@
+Electron-based Cross-Platform Quiz and Test Application with Teacher and Student Panels (Supabase-backed)
+1) Overview
+* Goal: Build a secure, cross-platform quiz/test application using Electron, with a Teacher Panel to create/manage quizzes and a Student Panel to take quizzes. Uses Supabase for auth, database, storage, and real-time.
+* Platforms: macOS, Windows
+* Security Focus: Launch the quiz in a kiosk-mode window after entry; protect content from screen capture; disable copying/printing/devtools; 
+2) Users and Personas
+* Teacher
+* Creates and manages courses/quizzes/questions.
+* Schedules quizzes, sets time limits.
+* Reviews student attempts, analytics, and exports results.
+* Student
+* Enrolls/joined to courses by invitation or code.
+* Takes quizzes/tests inside a secure kiosk window.
+* Receives scores and feedback as enabled by the teacher.
+3) Scope
+* In-Scope
+* Teacher Panel: quiz authoring, scheduling, monitoring, grading view.
+* Student Panel: quiz list, secure kiosk attempt, submission.
+* Authentication/authorization via Supabase Auth with RLS.
+* Secure kiosk quiz window with anti-screen capture protections and hardening.
+* Basic analytics and exports (CSV).
+
+4) Success Metrics
+* Security: 0 critical findings in internal review; screen capture blocked on macOS/Windows and best-effort on Linux; focus-loss detection works reliably.
+* Reliability: >99% submission success; auto-save every 10s; resilient to brief network loss.
+* Usability: Teachers can publish a quiz in <10 minutes; students can start a quiz in <60 seconds.
+* Performance: Load quiz (<100 questions) in <2s on mid-tier hardware.
+5) Functional Requirements
+5.1 Authentication and Roles
+* Supabase Auth with email/password; 
+* profile row per user storing role (teacher | student).
+* RLS ensures users access only their profiles, teachers’ own courses/quizzes, students’ own attempts.
+5.2 Teacher Panel
+* Create/read/update/delete:
+* Courses (title, code, enrollment mode).
+* Quizzes: assign to course; settings: start/end window, time limit, shuffle questions/answers, attempt limit, show feedback/results policy, negative marking toggle, allowed navigation (free/linear), allowed resources policy.
+* Questions: types: MCQ single, MCQ multiple, True/False, Short answer, Numerical; per-question points, optional hints/explanations, attachments.
+* Scheduling: publish/unpublish; visibility windows; 
+* Monitoring: live dashboard of active attempts; time remaining; 
+* Grading: auto-grade objective questions; manual grading queue for subjective; release scores.
+* Exports: CSV of results and per-question stats; quiz and item bank export JSON (v1 JSON).
+5.3 Student Panel
+* Course enrollment: join via code or teacher assignment.
+* Quiz list: upcoming/available/closed; policies preview.
+* Attempt launch: consent screen with rules → opens secure kiosk window.
+* In-quiz:
+* Timed countdown; autosave every 10s and on question change.
+* Navigation according to quiz policy (free/linear).
+* Optional shuffling; one-question-per-page or paginated.
+* File upload answers for specific types (if enabled).
+* Submission:
+* Confirm screen; handle late submission within grace window.
+* Show feedback/results as per policy.
+6) Non-Functional Requirements
+6.1 Security and Hardening
+* Electron main/renderer separation with strict IPC via secure preload.
+* Disable nodeIntegration in renderer; enable contextIsolation; sandbox true.
+* Content protection in kiosk window:
+* macOS: setContentProtection(true) blocks screenshots/recordings.
+* Windows: uses SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE).
+* Activate kiosk mode only after the student enters the quiz (separate window).
+* Disable devtools in production; block context menu; disable printing; clipboard/read-only; prevent drag-out.
+* Global shortcuts: unregister typical system combos inside app when possible; cannot override OS-level secure shortcuts. Document limitations.
+* Supabase RLS across all tables; 
+7) Security: Kiosk and Anti-Screenshot Detailed Requirements
+* Quiz window behavior:
+* Created only after user confirms start; set kiosk: true and setContentProtection(true) before showing.
+* alwaysOnTop: true, fullscreen: true, skipTaskbar: true, hide title bar, disable close/resize/maximize.
+* Prevent multiple instances; block opening external links or prompts.
+* Clipboard and printing:
+* Disable copy (Ctrl/Cmd+C) and paste; intercept selection APIs.
+* Disable print shortcuts and window.print; no “Save as PDF”.
+* Devtools and context:
+* webPreferences.devTools = false in production; block F12, Ctrl+Shift+I.
+* Disable context menu; disable drag-and-drop.
+* Input and window management:
+* GlobalShortcut: attempt to intercept known combinations (non-OS reserved).
+
