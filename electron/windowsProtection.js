@@ -14,11 +14,22 @@ function setWindowDisplayAffinity(windowHandle) {
   }
 
   try {
-    const hwnd = ref.ref(windowHandle);
-    const result = user32.SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-    return result;
+    const hwndPtr = ref.reinterpret(windowHandle, ref.sizeof.pointer);
+    
+    const result = user32.SetWindowDisplayAffinity(hwndPtr, WDA_EXCLUDEFROMCAPTURE);
+    
+    if (!result) {
+      console.warn('SetWindowDisplayAffinity returned false - screenshot protection may not be active');
+      console.warn('This may occur on older Windows versions or systems without DWM support');
+      return false;
+    }
+    
+    console.log('Windows screenshot protection successfully enabled');
+    return true;
   } catch (error) {
     console.error('Failed to set window display affinity:', error);
+    console.error('Screenshot protection is NOT active on this Windows system');
+    console.error('Error details:', error.message);
     return false;
   }
 }
