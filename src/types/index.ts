@@ -4,6 +4,7 @@ export interface Profile {
   id: string;
   email: string;
   full_name?: string;
+  roll_num?: string;
   role: UserRole;
   created_at: string;
   updated_at: string;
@@ -83,14 +84,9 @@ export interface QuizAttempt {
   id: string;
   quiz_id: string;
   student_id: string;
-  attempt_number: number;
-  started_at: string;
-  submitted_at?: string;
-  time_taken_seconds?: number;
-  score?: number;
-  max_score?: number;
-  percentage?: number;
-  status: AttemptStatus;
+  started_at: string | null;
+  submitted_at: string | null;
+  score?: number | null;
   focus_loss_count: number;
   is_late: boolean;
   created_at: string;

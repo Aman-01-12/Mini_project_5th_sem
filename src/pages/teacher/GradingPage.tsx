@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { attemptService } from '../../services/attempt.service';
+import { authService } from '../../services/auth.service';
+import { quizService } from '../../services/quiz.service';
 import { useAuth } from '../../contexts/AuthContext';
 import { courseService } from '../../services/course.service';
-import { quizService } from '../../services/quiz.service';
-import { attemptService } from '../../services/attempt.service';
 import { format } from 'date-fns';
-import type { Course, Quiz, QuizAttempt, StudentAnswer } from '../../types';
+import type { Course, Quiz, QuizAttempt } from '../../types';
 import Papa from 'papaparse';
 
 export default function GradingPage() {
@@ -14,6 +15,11 @@ export default function GradingPage() {
   const [attempts, setAttempts] = useState<QuizAttempt[]>([]);
   const [selectedCourse, setSelectedCourse] = useState('');
   const [selectedQuiz, setSelectedQuiz] = useState('');
+  const [studentNames, setStudentNames] = useState<Record<string, string>>({});
+  const [studentRolls, setStudentRolls] = useState<Record<string, string>>({});
+  const [attemptNumbers, setAttemptNumbers] = useState<Record<string, number>>({});
+  const [quizTotals, setQuizTotals] = useState<Record<string, number | null>>({});
+  const [quizNames, setQuizNames] = useState<Record<string, string>>({});
 
   useEffect(() => {
     loadCourses();
@@ -30,6 +36,37 @@ export default function GradingPage() {
       loadAttempts();
     }
   }, [selectedQuiz]);
+
+  useEffect(() => {
+    const loadStudentInfo = async () => {
+      try {
+        const ids = Array.from(new Set(attempts.map((a: any) => a.student_id).filter(Boolean)));
+        const namesMap: Record<string, string> = {};
+        const rollsMap: Record<string, string> = {};
+
+        await Promise.all(
+              ids.map(async (id) => {
+            try {
+              const p = await authService.getProfile(id);
+              namesMap[id] = p?.full_name || p?.email || id;
+              // use roll_num field from profile if available; fallback to '-' 
+              rollsMap[id] = (p as any)?.roll_num || '-';
+            } catch {
+              namesMap[id] = id;
+              rollsMap[id] = '-';
+            }
+          })
+        );
+
+        setStudentNames(namesMap);
+        setStudentRolls(rollsMap);
+      } catch (e) {
+        console.error('Failed to load student info', e);
+      }
+    };
+
+    if (attempts && attempts.length) loadStudentInfo();
+  }, [attempts]);
 
   const loadCourses = async () => {
     if (!profile) return;
@@ -63,17 +100,10 @@ export default function GradingPage() {
 
   const exportToCSV = () => {
     const csvData = attempts.map(attempt => ({
-      'Student ID': attempt.student_id,
-      'Attempt Number': attempt.attempt_number,
-      'Started At': format(new Date(attempt.started_at), 'yyyy-MM-dd HH:mm:ss'),
-      'Submitted At': attempt.submitted_at ? format(new Date(attempt.submitted_at), 'yyyy-MM-dd HH:mm:ss') : 'N/A',
-      'Status': attempt.status,
-      'Score': attempt.score || 0,
-      'Max Score': attempt.max_score || 0,
-      'Percentage': attempt.percentage?.toFixed(2) || 0,
-      'Time Taken (mins)': attempt.time_taken_seconds ? Math.round(attempt.time_taken_seconds / 60) : 'N/A',
-      'Focus Loss Count': attempt.focus_loss_count,
-      'Is Late': attempt.is_late ? 'Yes' : 'No',
+      'Student Name': studentNames[attempt.student_id] || attempt.student_id,
+      'Student Roll Number': studentRolls[attempt.student_id] || '-',
+      'Quiz': quizNames[attempt.quiz_id] || attempt.quiz_title || attempt.quiz_id,
+      'Score': attempt.score ?? '-',
     }));
 
     const csv = Papa.unparse(csvData);
@@ -85,6 +115,92 @@ export default function GradingPage() {
     a.click();
     window.URL.revokeObjectURL(url);
   };
+
+  // compute attempt numbers per student+quiz when attempts change
+  useEffect(() => {
+    if (!attempts?.length) {
+      setAttemptNumbers({});
+      return;
+    }
+
+    const groups: Record<string, any[]> = {};
+    for (const a of attempts) {
+      const key = `${a.student_id}||${a.quiz_id}`;
+      groups[key] = groups[key] || [];
+      groups[key].push(a);
+    }
+
+    const numbers: Record<string, number> = {};
+    Object.values(groups).forEach((group) => {
+      group.sort((x: any, y: any) => {
+        const xa = x.started_at || x.submitted_at || x.id;
+        const ya = y.started_at || y.submitted_at || y.id;
+        if (xa < ya) return -1;
+        if (xa > ya) return 1;
+        return 0;
+      });
+      group.forEach((attemptItem: any, idx: number) => {
+        // prefer explicit attempt_number when present but still populate map
+        numbers[attemptItem.id] = attemptItem.attempt_number || idx + 1;
+      });
+    });
+
+    setAttemptNumbers(numbers);
+  }, [attempts]);
+
+  // load quiz total marks for percentage calculation
+  useEffect(() => {
+    const loadQuizTotals = async () => {
+      try {
+        const ids = Array.from(new Set((attempts || []).map((a: any) => a.quiz_id).filter(Boolean)));
+        if (!ids.length) return;
+
+        const map: Record<string, number | null> = {};
+        await Promise.all(
+          ids.map(async (id) => {
+            try {
+              const total = await quizService.getQuizTotal(id);
+              map[id] = total;
+            } catch {
+              map[id] = null;
+            }
+          })
+        );
+        setQuizTotals(map);
+      } catch (e) {
+        console.error('Failed to load quiz totals', e);
+      }
+    };
+
+    loadQuizTotals();
+  }, [attempts]);
+
+  useEffect(() => {
+    const loadQuizNames = async () => {
+      try {
+        const ids = Array.from(new Set((attempts || []).map((a: any) => a.quiz_id).filter(Boolean)));
+        if (!ids.length) return;
+
+        const map: Record<string, string> = {};
+        await Promise.all(
+          ids.map(async (id) => {
+            try {
+              const q = await quizService.getQuiz(id);
+              map[id] = q?.title || q?.name || q?.quiz_title || 'Unknown Quiz';
+            } catch {
+              map[id] = 'Unknown Quiz';
+            }
+          })
+        );
+
+        setQuizNames(map);
+      } catch (e) {
+        console.error('Failed to load quiz names', e);
+      }
+    };
+
+    loadQuizNames();
+  }, [attempts]);
 
   return (
     <div>
@@ -149,62 +265,62 @@ export default function GradingPage() {
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Student ID
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/12">
+                  Attempt #
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Attempt
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/4">
+                  Student Name
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Status
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/6">
+                  Student Roll Number
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Score
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/6">
+                  Quiz
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/12">
+                  Marks
+                </th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/12">
                   Percentage
                 </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Time Taken
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Focus Loss
-                </th>
+                <th className="px-6 py-3"></th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {attempts.map((attempt) => (
-                <tr key={attempt.id}>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {attempt.student_id.substring(0, 8)}...
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {attempt.attempt_number}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                      attempt.status === 'graded' ? 'bg-green-100 text-green-800' :
-                      attempt.status === 'submitted' ? 'bg-blue-100 text-blue-800' :
-                      attempt.status === 'in_progress' ? 'bg-yellow-100 text-yellow-800' :
-                      'bg-gray-100 text-gray-800'
-                    }`}>
-                      {attempt.status}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {attempt.score?.toFixed(1) || 0} / {attempt.max_score?.toFixed(1) || 0}
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {attempt.percentage?.toFixed(1) || 0}%
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {attempt.time_taken_seconds ? Math.round(attempt.time_taken_seconds / 60) : 'N/A'} mins
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {attempt.focus_loss_count}
-                  </td>
-                </tr>
-              ))}
+              {attempts?.map((attempt: any) => {
+                const total = quizTotals[attempt.quiz_id];
+                const marksText = attempt.score != null ? `${attempt.score} / ${total ?? '-'}` : '-';
+                const percentage =
+                  attempt.score != null && typeof total === 'number' && total > 0
+                    ? `${((attempt.score / total) * 100).toFixed(1)}%`
+                    : '-';
+
+                return (
+                  <tr key={attempt.id}>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                      {attempt.attempt_number ?? attemptNumbers[attempt.id] ?? '-'}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                      {studentNames[attempt.student_id] || attempt.student_id}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                      {studentRolls[attempt.student_id] || '-'}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                      {quizNames[attempt.quiz_id] || attempt.quiz_title || attempt.quiz_id}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                      {marksText}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
+                      {percentage}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm">
+                      {/* existing action buttons */}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

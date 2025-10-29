@@ -1,8 +1,8 @@
-import { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { useAuth } from '../../contexts/AuthContext';
-import { quizService } from '../../services/quiz.service';
+import { useEffect, useState, useRef } from 'react';
 import { attemptService } from '../../services/attempt.service';
+import { quizService } from '../../services/quiz.service';
+import { useAuth } from '../../contexts/AuthContext';
+import { useParams, useNavigate } from 'react-router-dom';
 import type { QuizWithDetails, QuizAttempt, Question, StudentAnswer } from '../../types';
 
 export default function QuizAttemptPage() {
@@ -16,7 +16,6 @@ export default function QuizAttemptPage() {
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, any>>({});
   const [timeRemaining, setTimeRemaining] = useState<number | null>(null);
-  const [focusLossCount, setFocusLossCount] = useState(0);
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -25,7 +24,6 @@ export default function QuizAttemptPage() {
 
   useEffect(() => {
     loadQuizData();
-    setupFocusListeners();
 
     return () => {
       if (autoSaveInterval.current) clearInterval(autoSaveInterval.current);
@@ -102,37 +100,6 @@ export default function QuizAttemptPage() {
       console.error('Error loading quiz:', error);
       alert('Failed to load quiz');
       navigate('/student/quizzes');
-    }
-  };
-
-  const setupFocusListeners = () => {
-    if (window.electronAPI) {
-      window.electronAPI.onWindowFocusLost(() => {
-        handleFocusLoss();
-      });
-
-      window.electronAPI.onWindowFocusGained(() => {
-        console.log('Window focus gained');
-      });
-    } else {
-      window.addEventListener('blur', handleFocusLoss);
-      return () => {
-        window.removeEventListener('blur', handleFocusLoss);
-      };
-    }
-  };
-
-  const handleFocusLoss = async () => {
-    if (!attempt) return;
-
-    try {
-      await attemptService.recordFocusLoss(attempt.id);
-      setFocusLossCount((prev) => prev + 1);
-      alert(
-        'Warning: You have switched away from the quiz window. This has been recorded.'
-      );
-    } catch (error) {
-      console.error('Error recording focus loss:', error);
     }
   };
 
@@ -219,6 +186,60 @@ export default function QuizAttemptPage() {
     await handleSubmit(true);
   };
 
+  const autoGradeAttempt = async (attemptId: string) => {
+    try {
+      // get attempt object (includes student_answers)
+      const attemptData = await attemptService.getAttempt(attemptId);
+      const studentAnswers = attemptData?.student_answers;
+      if (!studentAnswers || !questions?.length) return;
+
+      for (const answer of studentAnswers) {
+        const question = questions.find((q) => q.id === answer.question_id);
+        if (!question) continue;
+
+        let pointsAwarded = 0;
+
+        if (
+          question.question_type === 'mcq_single' ||
+          question.question_type === 'mcq_multiple' ||
+          question.question_type === 'true_false'
+        ) {
+          const correctOptionIds = (question.answer_options || [])
+            .filter((opt: any) => opt.is_correct)
+            .map((opt: any) => opt.id);
+
+          const selectedIds = answer.selected_option_ids || [];
+
+          const isCorrect =
+            correctOptionIds.length === selectedIds.length &&
+            correctOptionIds.every((id: string) => selectedIds.includes(id));
+
+          pointsAwarded = isCorrect ? (question.points || 0) : 0;
+
+          await attemptService.gradeAnswer(answer.id, pointsAwarded);
+        } else {
+          // subjective / manual grading: leave points_awarded as-is (teacher will grade)
+          continue;
+        }
+      }
+
+      // recalc and update attempt score
+      const updatedAttempt = await attemptService.calculateAndUpdateScore(attemptId);
+
+      // reload local attempt state so UI shows marks/percentage
+      if (updatedAttempt) {
+        setAttempt(updatedAttempt);
+      } else {
+        // fallback: fetch full attempt again
+        const reloaded = await attemptService.getAttempt(attemptId);
+        setAttempt(reloaded);
+      }
+    } catch (error) {
+      console.error('Error auto-grading attempt:', error);
+    }
+  };
+
+  // Ensure submit flow calls autoGradeAttempt after marking the attempt submitted
   const handleSubmit = async (auto = false) => {
     if (!attempt || !quiz || submitting) return;
     setSubmitting(true);
@@ -245,42 +266,6 @@ export default function QuizAttemptPage() {
       console.error('Error submitting quiz:', error);
       alert('Failed to submit quiz. Please try again.');
       setSubmitting(false);
-    }
-  };
-
-  const autoGradeAttempt = async (attemptId: string) => {
-    try {
-      const { data: studentAnswers } = await attemptService.getAttempt(attemptId);
-      if (!studentAnswers?.student_answers) return;
-
-      for (const answer of studentAnswers.student_answers) {
-        const question = questions.find((q) => q.id === answer.question_id);
-        if (!question) continue;
-
-        if (
-          question.question_type === 'mcq_single' ||
-          question.question_type === 'mcq_multiple' ||
-          question.question_type === 'true_false'
-        ) {
-          const correctOptionIds = question.answer_options
-            ?.filter((opt) => opt.is_correct)
-            .map((opt) => opt.id) || [];
-
-          const selectedIds = answer.selected_option_ids || [];
-
-          const isCorrect =
-            correctOptionIds.length === selectedIds.length &&
-            correctOptionIds.every((id) => selectedIds.includes(id));
-
-          const pointsAwarded = isCorrect ? question.points : 0;
-
-          await attemptService.gradeAnswer(answer.id, pointsAwarded);
-        }
-      }
-
-      await attemptService.calculateAndUpdateScore(attemptId);
-    } catch (error) {
-      console.error('Error auto-grading:', error);
     }
   };
 
@@ -339,11 +324,6 @@ export default function QuizAttemptPage() {
                 }`}
               >
                 ⏱ {formatTime(timeRemaining)}
-              </div>
-            )}
-            {focusLossCount > 0 && (
-              <div className="text-yellow-400 text-sm">
-                ⚠ Focus Loss: {focusLossCount}
               </div>
             )}
             <button

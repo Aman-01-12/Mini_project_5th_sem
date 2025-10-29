@@ -1,52 +1,50 @@
 import { supabase } from './supabase';
-import type { QuizAttempt, StudentAnswer, AttemptAutosave, AttemptWithDetails } from '../types';
 
 export const attemptService = {
-  async createAttempt(quizId: string, studentId: string): Promise<QuizAttempt> {
-    const { data: existingAttempts, error: countError } = await supabase
-      .from('quiz_attempts')
-      .select('attempt_number')
-      .eq('quiz_id', quizId)
-      .eq('student_id', studentId)
-      .order('attempt_number', { ascending: false })
-      .limit(1);
+  async createAttempt(quizId: string, studentId: string) {
+    // compute next attempt_number for this student + quiz
+    try {
+      // use maybeSingle() so PostgREST doesn't return 406 when there are no rows
+      const { data: lastAttempt, error: lastErr } = await supabase
+        .from('quiz_attempts')
+        .select('attempt_number')
+        .eq('quiz_id', quizId)
+        .eq('student_id', studentId)
+        .order('attempt_number', { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
-    if (countError) throw countError;
+      if (lastErr && lastErr.code !== 'PGRST116') {
+        // ignore "no rows" style errors, rethrow others
+        throw lastErr;
+      }
 
-    const attemptNumber = existingAttempts && existingAttempts.length > 0
-      ? existingAttempts[0].attempt_number + 1
-      : 1;
+      const nextAttemptNumber = (lastAttempt?.attempt_number ?? 0) + 1;
 
-    const { data, error } = await supabase
-      .from('quiz_attempts')
-      .insert({
-        quiz_id: quizId,
-        student_id: studentId,
-        attempt_number: attemptNumber,
-        status: 'in_progress',
-      })
-      .select()
-      .single();
+      const { data, error } = await supabase
+        .from('quiz_attempts')
+        .insert({
+          quiz_id: quizId,
+          student_id: studentId,
+          attempt_number: nextAttemptNumber,
+          started_at: new Date().toISOString(),
+          status: 'in_progress',
+        })
+        .select()
+        .single();
 
-    if (error) throw error;
-    return data;
+      if (error) throw error;
+      return data;
+    } catch (err) {
+      throw err;
+    }
   },
 
-  async getAttempt(attemptId: string): Promise<AttemptWithDetails | null> {
+  async getAttempt(attemptId: string) {
     const { data, error } = await supabase
       .from('quiz_attempts')
-      .select(`
-        *,
-        quiz:quizzes(
-          *,
-          course:courses(*),
-          questions(
-            *,
-            answer_options(*)
-          )
-        ),
-        student_answers(*)
-      `)
+      // include student_answers and their awarded points / selected options
+      .select('*, student_answers(*)')
       .eq('id', attemptId)
       .single();
 
@@ -109,26 +107,9 @@ export const attemptService = {
     return data;
   },
 
-  async recordFocusLoss(attemptId: string) {
-    const { data: attempt, error: getError } = await supabase
-      .from('quiz_attempts')
-      .select('focus_loss_count')
-      .eq('id', attemptId)
-      .single();
-
-    if (getError) throw getError;
-
-    const { data, error } = await supabase
-      .from('quiz_attempts')
-      .update({
-        focus_loss_count: (attempt.focus_loss_count || 0) + 1,
-      })
-      .eq('id', attemptId)
-      .select()
-      .single();
-
-    if (error) throw error;
-    return data;
+  async incrementFocusLoss(attemptId: string) {
+    // Focus-loss removed from frontend. Keep function as a no-op to avoid breaking callers.
+    return null;
   },
 
   async saveAnswer(answer: Omit<StudentAnswer, 'id' | 'created_at' | 'updated_at'>) {
@@ -180,30 +161,24 @@ export const attemptService = {
   },
 
   async getLatestAutosave(attemptId: string): Promise<AttemptAutosave | null> {
+    // use maybeSingle to avoid 406 if there are no autosaves
     const { data, error } = await supabase
       .from('attempt_autosaves')
       .select('*')
       .eq('attempt_id', attemptId)
       .order('saved_at', { ascending: false })
       .limit(1)
-      .single();
+      .maybeSingle();
 
-    if (error && error.code !== 'PGRST116') {
-      throw error;
-    }
+    if (error) throw error;
 
     return data || null;
   },
 
-  async gradeAnswer(answerId: string, pointsAwarded: number, feedback?: string, gradedBy?: string) {
+  async gradeAnswer(answerId: string, points: number) {
     const { data, error } = await supabase
       .from('student_answers')
-      .update({
-        points_awarded: pointsAwarded,
-        feedback,
-        graded_by: gradedBy,
-        graded_at: new Date().toISOString(),
-      })
+      .update({ points_awarded: points })
       .eq('id', answerId)
       .select()
       .single();
@@ -213,30 +188,26 @@ export const attemptService = {
   },
 
   async calculateAndUpdateScore(attemptId: string) {
-    const { data: answers, error: answersError } = await supabase
+    // sum points_awarded for the attempt
+    const { data: sumData, error: sumErr } = await supabase
       .from('student_answers')
-      .select('points_awarded, question:questions(points)')
+      .select('points_awarded', { count: 'exact', head: false })
       .eq('attempt_id', attemptId);
 
-    if (answersError) throw answersError;
+    if (sumErr) throw sumErr;
 
-    const score = answers?.reduce((sum, a) => sum + (a.points_awarded || 0), 0) || 0;
-    const maxScore = answers?.reduce((sum, a) => sum + (a.question?.points || 0), 0) || 0;
-    const percentage = maxScore > 0 ? (score / maxScore) * 100 : 0;
+    // sum points_awarded (treat null as 0)
+    const total = (sumData || []).reduce((acc: number, row: any) => acc + (row.points_awarded || 0), 0);
 
-    const { data, error } = await supabase
+    // update the attempt score
+    const { data: updatedAttempt, error: updateErr } = await supabase
       .from('quiz_attempts')
-      .update({
-        score,
-        max_score: maxScore,
-        percentage,
-        status: 'graded',
-      })
+      .update({ score: total })
       .eq('id', attemptId)
       .select()
       .single();
 
-    if (error) throw error;
-    return data;
+    if (updateErr) throw updateErr;
+    return updatedAttempt;
   },
 };

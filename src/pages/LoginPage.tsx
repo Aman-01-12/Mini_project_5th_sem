@@ -8,6 +8,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [role, setRole] = useState<'teacher' | 'student'>('student');
+  const [rollNum, setRollNum] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -23,7 +24,18 @@ export default function LoginPage() {
       if (isLogin) {
         await signIn(email, password);
       } else {
-        await signUp(email, password, fullName, role);
+        // validation: if student, roll number is required and must match format
+        if (role === 'student') {
+          if (!rollNum || !rollNum.trim()) {
+            throw new Error('Roll number is required for student signups');
+          }
+          const rollRegex = /^[A-Za-z0-9-]{3,20}$/;
+          if (!rollRegex.test(rollNum)) {
+            throw new Error('Roll number must be 3-20 characters and contain only letters, numbers or hyphens');
+          }
+        }
+
+        await signUp(email, password, fullName, role, role === 'student' ? rollNum.trim() : undefined);
       }
       navigate('/');
     } catch (err: any) {
@@ -119,6 +131,18 @@ export default function LoginPage() {
                   Student
                 </label>
               </div>
+            </div>
+          )}
+
+          {!isLogin && role === 'student' && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Roll Number</label>
+              <input
+                type="text"
+                value={rollNum}
+                onChange={(e) => setRollNum(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500"
+              />
             </div>
           )}
 

@@ -2,7 +2,7 @@ import { supabase } from './supabase';
 import type { Profile, UserRole } from '../types';
 
 export const authService = {
-  async signUp(email: string, password: string, fullName: string, role: UserRole) {
+  async signUp(email: string, password: string, fullName: string, role: UserRole, rollNum?: string) {
     const { data: authData, error: authError } = await supabase.auth.signUp({
       email,
       password,
@@ -11,14 +11,19 @@ export const authService = {
     if (authError) throw authError;
     if (!authData.user) throw new Error('User creation failed');
 
+    const profilePayload: any = {
+      id: authData.user.id,
+      email,
+      full_name: fullName,
+      role,
+    };
+
+    // include roll number if provided (student signup)
+    if (rollNum) profilePayload.roll_num = rollNum;
+
     const { error: profileError } = await supabase
       .from('profiles')
-      .insert({
-        id: authData.user.id,
-        email,
-        full_name: fullName,
-        role,
-      });
+      .insert(profilePayload);
 
     if (profileError) throw profileError;
 

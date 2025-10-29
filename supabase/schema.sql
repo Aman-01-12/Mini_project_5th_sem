@@ -143,6 +143,9 @@ ALTER TABLE student_answers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE attempt_autosaves ENABLE ROW LEVEL SECURITY;
 
 -- Profiles policies
+create policy "Insert own profile"
+on profiles for insert
+with check (auth.uid() = id);
 CREATE POLICY "Users can view their own profile" ON profiles
   FOR SELECT USING (auth.uid() = id);
 

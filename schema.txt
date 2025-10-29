@@ -1,0 +1,130 @@
+-- WARNING: This schema is for context only and is not meant to be run.
+-- Table order and constraints may not be valid for execution.
+
+CREATE TABLE public.answer_options (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  question_id uuid NOT NULL,
+  option_text text NOT NULL,
+  is_correct boolean DEFAULT false,
+  order_index integer NOT NULL,
+  created_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT answer_options_pkey PRIMARY KEY (id),
+  CONSTRAINT answer_options_question_id_fkey FOREIGN KEY (question_id) REFERENCES public.questions(id)
+);
+CREATE TABLE public.attempt_autosaves (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  attempt_id uuid NOT NULL,
+  answers_data jsonb NOT NULL,
+  saved_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT attempt_autosaves_pkey PRIMARY KEY (id),
+  CONSTRAINT attempt_autosaves_attempt_id_fkey FOREIGN KEY (attempt_id) REFERENCES public.quiz_attempts(id)
+);
+CREATE TABLE public.courses (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  teacher_id uuid NOT NULL,
+  title text NOT NULL,
+  description text,
+  course_code text NOT NULL UNIQUE,
+  enrollment_mode text NOT NULL CHECK (enrollment_mode = ANY (ARRAY['open'::text, 'code'::text, 'invite'::text])),
+  is_active boolean DEFAULT true,
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT courses_pkey PRIMARY KEY (id),
+  CONSTRAINT courses_teacher_id_fkey FOREIGN KEY (teacher_id) REFERENCES public.profiles(id)
+);
+CREATE TABLE public.enrollments (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  course_id uuid NOT NULL,
+  student_id uuid NOT NULL,
+  enrolled_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT enrollments_pkey PRIMARY KEY (id),
+  CONSTRAINT enrollments_course_id_fkey FOREIGN KEY (course_id) REFERENCES public.courses(id),
+  CONSTRAINT enrollments_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.profiles(id)
+);
+CREATE TABLE public.profiles (
+  id uuid NOT NULL,
+  email text NOT NULL UNIQUE,
+  full_name text,
+  role text NOT NULL CHECK (role = ANY (ARRAY['teacher'::text, 'student'::text])),
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT profiles_pkey PRIMARY KEY (id),
+  CONSTRAINT profiles_id_fkey FOREIGN KEY (id) REFERENCES auth.users(id)
+);
+CREATE TABLE public.questions (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  quiz_id uuid NOT NULL,
+  question_type text NOT NULL CHECK (question_type = ANY (ARRAY['mcq_single'::text, 'mcq_multiple'::text, 'true_false'::text, 'short_answer'::text, 'numerical'::text])),
+  question_text text NOT NULL,
+  points numeric NOT NULL DEFAULT 1,
+  order_index integer NOT NULL,
+  hint text,
+  explanation text,
+  attachment_url text,
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT questions_pkey PRIMARY KEY (id),
+  CONSTRAINT questions_quiz_id_fkey FOREIGN KEY (quiz_id) REFERENCES public.quizzes(id)
+);
+CREATE TABLE public.quiz_attempts (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  quiz_id uuid NOT NULL,
+  student_id uuid NOT NULL,
+  attempt_number integer NOT NULL,
+  started_at timestamp with time zone DEFAULT now(),
+  submitted_at timestamp with time zone,
+  time_taken_seconds integer,
+  score numeric,
+  max_score numeric,
+  percentage numeric,
+  status text NOT NULL DEFAULT 'in_progress'::text CHECK (status = ANY (ARRAY['in_progress'::text, 'submitted'::text, 'graded'::text, 'abandoned'::text])),
+  focus_loss_count integer DEFAULT 0,
+  is_late boolean DEFAULT false,
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT quiz_attempts_pkey PRIMARY KEY (id),
+  CONSTRAINT quiz_attempts_quiz_id_fkey FOREIGN KEY (quiz_id) REFERENCES public.quizzes(id),
+  CONSTRAINT quiz_attempts_student_id_fkey FOREIGN KEY (student_id) REFERENCES public.profiles(id)
+);
+CREATE TABLE public.quizzes (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  course_id uuid NOT NULL,
+  title text NOT NULL,
+  description text,
+  instructions text,
+  time_limit_minutes integer,
+  start_time timestamp with time zone,
+  end_time timestamp with time zone,
+  shuffle_questions boolean DEFAULT false,
+  shuffle_answers boolean DEFAULT false,
+  max_attempts integer DEFAULT 1,
+  show_feedback boolean DEFAULT true,
+  show_correct_answers boolean DEFAULT false,
+  show_results_immediately boolean DEFAULT true,
+  navigation_mode text NOT NULL DEFAULT 'free'::text CHECK (navigation_mode = ANY (ARRAY['free'::text, 'linear'::text])),
+  negative_marking boolean DEFAULT false,
+  passing_score numeric,
+  is_published boolean DEFAULT false,
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT quizzes_pkey PRIMARY KEY (id),
+  CONSTRAINT quizzes_course_id_fkey FOREIGN KEY (course_id) REFERENCES public.courses(id)
+);
+CREATE TABLE public.student_answers (
+  id uuid NOT NULL DEFAULT uuid_generate_v4(),
+  attempt_id uuid NOT NULL,
+  question_id uuid NOT NULL,
+  answer_text text,
+  selected_option_ids ARRAY,
+  is_correct boolean,
+  points_awarded numeric DEFAULT 0,
+  graded_by uuid,
+  graded_at timestamp with time zone,
+  feedback text,
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT student_answers_pkey PRIMARY KEY (id),
+  CONSTRAINT student_answers_attempt_id_fkey FOREIGN KEY (attempt_id) REFERENCES public.quiz_attempts(id),
+  CONSTRAINT student_answers_question_id_fkey FOREIGN KEY (question_id) REFERENCES public.questions(id),
+  CONSTRAINT student_answers_graded_by_fkey FOREIGN KEY (graded_by) REFERENCES public.profiles(id)
+);

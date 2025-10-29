@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { attemptService } from '../../services/attempt.service';
+import { quizService } from '../../services/quiz.service';
 import { format } from 'date-fns';
 import type { QuizAttempt } from '../../types';
 
@@ -8,6 +9,9 @@ export default function ResultsPage() {
   const { profile } = useAuth();
   const [attempts, setAttempts] = useState<QuizAttempt[]>([]);
   const [loading, setLoading] = useState(true);
+  const [quizNames, setQuizNames] = useState<Record<string, string>>({});
+  const [attemptNumbers, setAttemptNumbers] = useState<Record<string, number>>({});
+  const [quizTotals, setQuizTotals] = useState<Record<string, number | null>>({});
 
   useEffect(() => {
     loadAttempts();
@@ -24,6 +28,86 @@ export default function ResultsPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    const loadQuizNames = async () => {
+      try {
+        const ids = Array.from(new Set(attempts.map((a: any) => a.quiz_id).filter(Boolean)));
+        const map: Record<string, string> = {};
+        await Promise.all(
+          ids.map(async (id) => {
+            try {
+              const q = await quizService.getQuiz(id);
+              map[id] = q?.title || q?.name || 'Unknown Quiz';
+            } catch {
+              map[id] = 'Unknown Quiz';
+            }
+          })
+        );
+        setQuizNames(map);
+      } catch (e) {
+        console.error('Failed to load quiz names', e);
+      }
+    };
+
+    if (attempts && attempts.length) loadQuizNames();
+  }, [attempts]);
+
+    // load quiz total marks for percentage calculation
+    useEffect(() => {
+      const loadQuizTotals = async () => {
+        try {
+          const ids = Array.from(new Set(attempts.map((a: any) => a.quiz_id).filter(Boolean)));
+          if (!ids.length) return;
+
+          const map: Record<string, number | null> = {};
+          await Promise.all(
+            ids.map(async (id) => {
+              try {
+                const total = await quizService.getQuizTotal(id);
+                map[id] = total;
+              } catch {
+                map[id] = null;
+              }
+            })
+          );
+
+          setQuizTotals(map);
+        } catch (e) {
+          console.error('Failed to load quiz totals', e);
+        }
+      };
+
+      loadQuizTotals();
+    }, [attempts]);
+
+  // compute attempt numbers per student+quiz for results list
+  useEffect(() => {
+    if (!attempts?.length) {
+      setAttemptNumbers({});
+      return;
+    }
+    const groups: Record<string, any[]> = {};
+    for (const a of attempts) {
+      const key = `${a.student_id}||${a.quiz_id}`;
+      groups[key] = groups[key] || [];
+      groups[key].push(a);
+    }
+    const numbers: Record<string, number> = {};
+    Object.values(groups).forEach((group) => {
+      group.sort((x: any, y: any) => {
+        const xa = x.started_at || x.submitted_at || x.id;
+        const ya = y.started_at || y.submitted_at || y.id;
+        if (xa < ya) return -1;
+        if (xa > ya) return 1;
+        return 0;
+      });
+      group.forEach((attemptItem: any, idx: number) => {
+        numbers[attemptItem.id] = attemptItem.attempt_number || idx + 1;
+      });
+    });
+    setAttemptNumbers(numbers);
+  }, [attempts]);
 
   if (loading) {
     return <div className="text-center py-8">Loading results...</div>;
@@ -63,10 +147,10 @@ export default function ResultsPage() {
               {attempts.map((attempt) => (
                 <tr key={attempt.id}>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    Quiz {attempt.quiz_id.substring(0, 8)}...
+                    {quizNames[attempt.quiz_id] || attempt.quiz_id}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    #{attempt.attempt_number}
+                    Attempt #{attempt.attempt_number ?? attemptNumbers[attempt.id] ?? '-'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <span
@@ -85,21 +169,29 @@ export default function ResultsPage() {
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     {attempt.status === 'graded' || attempt.status === 'submitted' ? (
-                      <div>
-                        <div className="text-sm text-gray-900">
-                          {attempt.score?.toFixed(1) || 0} /{' '}
-                          {attempt.max_score?.toFixed(1) || 0}
-                        </div>
-                        <div className="text-xs text-gray-500">
-                          {attempt.percentage?.toFixed(1) || 0}%
-                        </div>
-                      </div>
+                      (() => {
+                        const total = quizTotals[attempt.quiz_id];
+                        const marksText = attempt.score != null
+                          ? `${Number(attempt.score).toFixed(1)} / ${typeof total === 'number' ? Number(total).toFixed(1) : '-'}`
+                          : '-';
+                        const percentage =
+                          attempt.score != null && typeof total === 'number' && total > 0
+                            ? `${((Number(attempt.score) / Number(total)) * 100).toFixed(1)}%`
+                            : '-';
+
+                        return (
+                          <div>
+                            <div className="text-sm text-gray-900">{marksText}</div>
+                            <div className="text-xs text-gray-500">{percentage}</div>
+                          </div>
+                        );
+                      })()
                     ) : (
                       <span className="text-sm text-gray-500">—</span>
                     )}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                    {format(new Date(attempt.started_at), 'MMM dd, yyyy HH:mm')}
+                    {attempt.started_at ? format(new Date(attempt.started_at), 'MMM dd, yyyy HH:mm') : '-'}
                   </td>
                 </tr>
               ))}

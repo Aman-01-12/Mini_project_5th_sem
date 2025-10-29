@@ -7,7 +7,7 @@ interface AuthContextType {
   profile: Profile | null;
   loading: boolean;
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string, fullName: string, role: 'teacher' | 'student') => Promise<void>;
+  signUp: (email: string, password: string, fullName: string, role: 'teacher' | 'student', rollNum?: string) => Promise<void>;
   signOut: () => Promise<void>;
 }
 
@@ -58,9 +58,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(user);
     setProfile(userProfile);
   }
-
-  async function signUp(email: string, password: string, fullName: string, role: 'teacher' | 'student') {
-    const user = await authService.signUp(email, password, fullName, role);
+  async function signUp(email: string, password: string, fullName: string, role: 'teacher' | 'student', rollNum?: string) {
+    const user = await authService.signUp(email, password, fullName, role, rollNum);
     const userProfile = await authService.getProfile(user.id);
     setUser(user);
     setProfile(userProfile);
