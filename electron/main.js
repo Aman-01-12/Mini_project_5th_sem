@@ -4,7 +4,7 @@ const Store = require('electron-store');
 
 const store = new Store();
 let mainWindow = null;
-let kioskWindow = null;
+let kioskWindow = null; 
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 

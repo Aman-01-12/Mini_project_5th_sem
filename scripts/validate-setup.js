@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 console.log('\n========================================');
-console.log('QuizMaster Electron App - Setup Validator');
+console.log('QuizMaster Electron App - Setup Validation');
 console.log('========================================\n');
 
 console.log('⚠️  IMPORTANT: This is an Electron desktop application.');

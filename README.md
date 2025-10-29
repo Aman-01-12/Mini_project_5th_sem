@@ -1,4 +1,4 @@
-# QuizMaster - Secure Electron Quiz Application
+# QuizMaster - Secure Electron based Quiz Application
 
 A cross-platform desktop quiz application built with Electron, React, TypeScript, and Supabase. Features secure kiosk-mode testing with anti-screenshot protection, teacher quiz authoring, and student quiz taking.
 

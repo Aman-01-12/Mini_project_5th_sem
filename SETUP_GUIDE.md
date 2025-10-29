@@ -1,6 +1,6 @@
 # QuizMaster Setup Guide
 
-## Quick Start (5 Minutes)
+## Quick Start 
 
 ### 1. Install Node.js
 Download and install from [nodejs.org](https://nodejs.org) (choose LTS version)

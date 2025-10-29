@@ -11,7 +11,7 @@ export default defineConfig({
   },
   base: './',
   server: {
-    port: 5173,
+    port: 8080,
   },
   build: {
     outDir: 'dist',

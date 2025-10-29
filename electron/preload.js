@@ -5,7 +5,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   storeSet: (key, value) => ipcRenderer.invoke('store-set', key, value),
   
   startQuizKiosk: (quizData) => ipcRenderer.invoke('start-quiz-kiosk', quizData),
-  closeKiosk: () => ipcRenderer.invoke('close-kiosk'),
+  closeKiosk: () => ipcRenderer.invoke('close-kiosk'), 
   
   getPlatform: () => ipcRenderer.invoke('get-platform'),
   
