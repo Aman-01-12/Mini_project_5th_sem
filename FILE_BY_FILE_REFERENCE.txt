@@ -1,0 +1,627 @@
+# File-by-File Functionality Reference
+
+This document provides a detailed explanation of every file in the `src` and `electron` directories, describing what each file does, how it works, and when it gets called.
+
+---
+
+## 📁 `electron/` Directory
+
+### `electron/main.js`
+**Purpose**: The main Electron process that manages the desktop application lifecycle and windows.
+
+**Key Functions**:
+- **`createMainWindow()`**: Creates the primary application window
+  - Loads the React app (from Vite dev server in dev mode, or from built files in production)
+  - Configures security settings (context isolation, sandboxing)
+  - Opens DevTools in development mode
+  
+- **`createKioskWindow(quizData)`**: Creates the secure quiz-taking window
+  - **When called**: Triggered when a student clicks "Start Quiz"
+  - **Security features implemented**:
+    - Fullscreen + kiosk mode (prevents exiting)
+    - `alwaysOnTop: true` (stays above all other windows)
+    - `setContentProtection(true)` for macOS screenshot blocking
+    - Calls `windowsProtection.js` for Windows screenshot blocking
+    - Disables right-click context menu
+    - Blocks keyboard shortcuts (F12, Ctrl+Shift+I, Cmd+Shift+I, PrintScreen, etc.)
+  - **Focus tracking**: Emits `window-focus-lost` and `window-focus-gained` events to detect when student switches windows
+
+- **`registerKioskShortcuts()`**: Globally blocks shortcuts like Alt+F4, Cmd+Q, Cmd+W to prevent closing the quiz window
+
+**IPC Handlers** (communication between Electron and React):
+- `store-get` / `store-set`: Persistent local storage using `electron-store`
+- `start-quiz-kiosk`: Launches the kiosk window
+- `close-kiosk`: Closes the kiosk window after quiz submission
+- `get-platform`: Returns OS platform (win32, darwin, linux)
+
+**When it runs**: Starts when the Electron app launches (`app.whenReady()`)
+
+---
+
+### `electron/preload.js`
+**Purpose**: Secure bridge between Electron's main process and the React renderer process.
+
+**What it exposes to the frontend** (via `window.electronAPI`):
+- `startQuizKiosk(quizData)`: Tells Electron to open the kiosk window
+- `closeKiosk()`: Tells Electron to close the kiosk window
+- `storeGet(key)` / `storeSet(key, value)`: Local storage operations
+- `getPlatform()`: Gets the OS platform
+- `onWindowFocusLost(callback)`: Listens for window blur events
+- `onWindowFocusGained(callback)`: Listens for window focus events
+- `removeWindowFocusListeners()`: Cleanup function
+
+**Security measures in preload**:
+- Blocks copy, cut, paste, context menu, and text selection when on the `/attempt` route
+- Uses `contextBridge` to safely expose APIs without giving full Node.js access
+
+**When it runs**: Loaded before the React app in every Electron window
+
+---
+
+### `electron/windowsProtection.js`
+**Purpose**: Native Windows API integration for screenshot protection.
+
+**How it works**:
+- Uses `ffi-napi` to call the Windows User32 DLL
+- Calls `SetWindowDisplayAffinity` with `WDA_EXCLUDEFROMCAPTURE` flag
+- This makes the window appear as a black rectangle in screenshots and screen recordings
+
+**When it's called**: During kiosk window creation, only on Windows systems
+
+**Technical detail**: This is a low-level system call that modifies window properties at the OS level, making it impossible for screenshot tools to capture the content.
+
+---
+
+## 📁 `src/` Directory (Root Files)
+
+### `src/main.tsx`
+**Purpose**: Entry point for the React application.
+
+**What it does**:
+- Renders the root `<App />` component into the DOM
+- Wraps it in `React.StrictMode` for development warnings
+- Imports global CSS styles
+
+**When it runs**: First file executed when the app loads
+
+---
+
+### `src/App.tsx`
+**Purpose**: Root component that sets up routing and authentication.
+
+**Key Components**:
+- **`PrivateRoute`**: A wrapper component that protects routes
+  - Checks if user is logged in
+  - Checks if user has the correct role (teacher vs student)
+  - Redirects to login if not authenticated
+  - Shows loading spinner while checking auth state
+
+**Routing structure**:
+- `/login` → `LoginPage`
+- `/` → Redirects to `/teacher` or `/student` based on role
+- `/teacher/*` → `TeacherDashboard` (protected, teacher-only)
+- `/student/*` → `StudentDashboard` (protected, student-only)
+- `/quiz/:quizId/attempt` → `QuizAttemptPage` (protected, student-only)
+
+**When it runs**: Always active, manages all navigation
+
+---
+
+### `src/index.css`
+**Purpose**: Global CSS styles and Tailwind CSS configuration.
+
+**What it contains**:
+- Tailwind directives (`@tailwind base`, `@tailwind components`, `@tailwind utilities`)
+- Custom CSS variables for the primary color scheme
+- Global resets and base styles
+
+---
+
+## 📁 `src/contexts/`
+
+### `src/contexts/AuthContext.tsx`
+**Purpose**: Global authentication state management using React Context.
+
+**State managed**:
+- `user`: Current authenticated user (from Supabase Auth)
+- `profile`: User profile data (role, name, etc.)
+- `loading`: Whether auth state is being checked
+
+**Functions provided**:
+- `signIn(email, password)`: Logs in user and fetches their profile
+- `signUp(email, password, fullName, role, rollNum)`: Creates new user account
+- `signOut()`: Logs out user
+
+**How it works**:
+- Listens to Supabase auth state changes
+- Automatically fetches user profile when auth state changes
+- Provides auth data to all child components via `useAuth()` hook
+
+**When it's used**: Wrapped around the entire app in `App.tsx`, accessed by all pages
+
+---
+
+## 📁 `src/services/`
+
+### `src/services/supabase.ts`
+**Purpose**: Initializes the Supabase client.
+
+**What it does**:
+- Reads environment variables (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`)
+- Creates and exports a configured Supabase client
+- Throws error if environment variables are missing
+
+**When it's used**: Imported by all other service files
+
+---
+
+### `src/services/auth.service.ts`
+**Purpose**: Handles all authentication-related operations.
+
+**Functions**:
+- **`signUp(email, password, fullName, role, rollNum?)`**:
+  - Creates user in Supabase Auth
+  - Creates corresponding profile in `profiles` table
+  - Includes roll number for students
+  
+- **`signIn(email, password)`**: Authenticates user with Supabase
+  
+- **`signOut()`**: Signs out current user
+  
+- **`getCurrentUser()`**: Gets currently authenticated user
+  
+- **`getProfile(userId)`**: Fetches user profile from database
+  
+- **`updateProfile(userId, updates)`**: Updates user profile
+  
+- **`onAuthStateChange(callback)`**: Subscribes to auth state changes
+
+**When it's called**: By `AuthContext` and login/signup pages
+
+---
+
+### `src/services/course.service.ts`
+**Purpose**: Manages course-related database operations.
+
+**Functions**:
+- **`createCourse(course)`**: Creates a new course (teacher only)
+  
+- **`getCoursesByTeacher(teacherId)`**: Fetches all courses created by a teacher
+  
+- **`getCoursesByStudent(studentId)`**: Fetches all courses a student is enrolled in
+  - Uses a JOIN with `enrollments` table
+  
+- **`getCourse(courseId)`**: Fetches a single course
+  
+- **`updateCourse(courseId, updates)`**: Updates course details
+  
+- **`deleteCourse(courseId)`**: Deletes a course
+  
+- **`enrollStudent(courseCode, studentId)`**: Enrolls a student in a course using the course code
+  - First looks up the course by code
+  - Then creates an enrollment record
+  
+- **`getEnrollments(courseId)`**: Gets all students enrolled in a course
+
+**When it's called**: By teacher and student course pages
+
+---
+
+### `src/services/quiz.service.ts`
+**Purpose**: Manages quiz and question operations.
+
+**Functions**:
+- **`getQuiz(id)`**: Fetches a quiz with all its questions and answer options
+  - Uses nested Supabase query to get related data in one call
+  
+- **`getQuizTotal(id)`**: Calculates total possible points for a quiz
+  - Sums up all question points
+  
+- **`getQuizzesByCourse(courseId)`**: Fetches all quizzes for a course
+  
+- **`createQuiz(payload)`**: Creates a new quiz
+  
+- **`getQuestions(quizId)`**: Fetches all questions for a quiz
+  
+- **`createQuestion(payload)`**: Creates a new question
+  
+- **`createAnswerOption(payload)`**: Creates an answer option for a question
+  
+- **`updateQuiz(quizId, updates)`**: Updates quiz settings (e.g., publishing)
+
+**When it's called**: By teacher quiz creation pages and student quiz-taking pages
+
+---
+
+### `src/services/attempt.service.ts`
+**Purpose**: Manages quiz attempts and student answers.
+
+**Functions**:
+- **`createAttempt(quizId, studentId)`**:
+  - Finds the last attempt number for this student+quiz combination
+  - Creates a new attempt with `attempt_number = last + 1`
+  - Sets status to `in_progress`
+  
+- **`getAttempt(attemptId)`**: Fetches an attempt with all student answers
+  
+- **`getAttemptsByStudent(studentId, quizId?)`**: Gets all attempts by a student
+  
+- **`getAttemptsByQuiz(quizId)`**: Gets all attempts for a quiz (for teacher grading)
+  
+- **`updateAttempt(attemptId, updates)`**: Updates attempt data
+  
+- **`submitAttempt(attemptId, timeTakenSeconds)`**:
+  - Marks attempt as `submitted`
+  - Records submission time and duration
+  
+- **`saveAnswer(answer)`**:
+  - Checks if answer already exists for this attempt+question
+  - Updates existing answer or inserts new one
+  - Called every time student selects/changes an answer
+  
+- **`autosave(attemptId, answersData)`**:
+  - Saves the entire answer state as JSON to `attempt_autosaves` table
+  - Called every 10 seconds during quiz
+  
+- **`getLatestAutosave(attemptId)`**: Retrieves the most recent autosave
+  
+- **`gradeAnswer(answerId, points)`**: Awards points to a specific answer
+  
+- **`calculateAndUpdateScore(attemptId)`**:
+  - Sums all `points_awarded` from student_answers
+  - Updates the attempt's total score
+
+**When it's called**: Heavily used by `QuizAttemptPage` during quiz-taking
+
+---
+
+## 📁 `src/types/`
+
+### `src/types/index.ts`
+**Purpose**: TypeScript type definitions for the entire application.
+
+**Key types defined**:
+- `Profile`: User profile (id, email, role, full_name, roll_num)
+- `Course`: Course data
+- `Quiz`: Quiz configuration (time limits, shuffle settings, etc.)
+- `Question`: Question data with type (`mcq_single`, `true_false`, etc.)
+- `AnswerOption`: Multiple choice options
+- `QuizAttempt`: Student's quiz attempt record
+- `StudentAnswer`: Individual answer submission
+- `AttemptAutosave`: Autosaved state
+
+**Global type augmentation**:
+- Extends `Window` interface to include `electronAPI` for TypeScript autocomplete
+
+**When it's used**: Imported throughout the app for type safety
+
+---
+
+## 📁 `src/components/`
+
+### `src/components/Button.tsx`
+**Purpose**: Reusable button component with variants.
+
+**Props**:
+- `variant`: 'primary' | 'secondary' | 'danger'
+- `children`: Button text/content
+- All standard HTML button attributes
+
+**Styling**: Uses Tailwind CSS with different color schemes per variant
+
+**When it's used**: Throughout the app for consistent button styling
+
+---
+
+### `src/components/Card.tsx`
+**Purpose**: Simple container component for content grouping.
+
+**Props**:
+- `children`: Content to display
+- `className`: Optional additional CSS classes
+
+**Styling**: White background, rounded corners, shadow
+
+**When it's used**: For displaying courses, quizzes, results in grid layouts
+
+---
+
+## 📁 `src/pages/`
+
+### `src/pages/LoginPage.tsx`
+**Purpose**: Authentication page for login and signup.
+
+**State managed**:
+- `isLogin`: Toggle between login and signup modes
+- Form fields: email, password, fullName, role, rollNum
+- `error`: Validation/auth error messages
+- `loading`: Submit button state
+
+**Key features**:
+- **Role selection**: Teacher or Student (only shown during signup)
+- **Roll number validation**: Required for students, must match regex pattern
+- **Form toggle**: Switch between login and signup without losing entered data
+- **Error handling**: Displays Supabase auth errors
+
+**When it's accessed**: When user is not authenticated or clicks "Sign Out"
+
+---
+
+## 📁 `src/pages/student/`
+
+### `src/pages/student/Dashboard.tsx`
+**Purpose**: Main layout for student panel with navigation.
+
+**What it provides**:
+- Top navigation bar with links to: Courses, Quizzes, Results
+- User info display (name/email)
+- Sign out button
+- Nested routing for student sub-pages
+
+**Routes**:
+- `/student/courses` → `CoursesPage`
+- `/student/quizzes` → `QuizzesPage`
+- `/student/results` → `ResultsPage`
+
+**When it's active**: Whenever a student is logged in and navigates to `/student/*`
+
+---
+
+### `src/pages/student/CoursesPage.tsx`
+**Purpose**: Allows students to view and join courses.
+
+**Features**:
+- **Course list**: Displays all enrolled courses in a grid
+- **Join course modal**: Enter course code to enroll
+  - Converts input to uppercase automatically
+  - Shows error if code is invalid
+  
+**Data flow**:
+1. Loads enrolled courses on mount
+2. When "Join Course" clicked → shows modal
+3. On submit → calls `courseService.enrollStudent()`
+4. Reloads course list to show newly joined course
+
+**When it's accessed**: Student clicks "My Courses" in navigation
+
+---
+
+### `src/pages/student/QuizzesPage.tsx`
+**Purpose**: Displays available quizzes and handles quiz start flow.
+
+**Key features**:
+- **Quiz availability logic**:
+  - Checks `start_time` and `end_time` to determine if quiz is available
+  - Shows status badges: "Upcoming", "Available", "Closed"
+  
+- **Attempt limit checking**:
+  - Fetches existing attempts
+  - Prevents starting if `max_attempts` reached
+  
+- **Consent modal**: Shows before starting quiz
+  - Displays security warnings (kiosk mode, screenshot blocking, etc.)
+  - Shows quiz instructions and settings
+  - Requires checkbox agreement
+  
+**Quiz start flow**:
+1. Student clicks "Start Quiz"
+2. Modal shows instructions and warnings
+3. Student checks "I agree" and clicks "Start Quiz Now"
+4. `attemptService.createAttempt()` creates new attempt
+5. If Electron available → `window.electronAPI.startQuizKiosk()` opens kiosk window
+6. Otherwise → navigates to `/quiz/:quizId/attempt` in browser
+
+**When it's accessed**: Student clicks "Quizzes" in navigation
+
+---
+
+### `src/pages/student/QuizAttemptPage.tsx`
+**Purpose**: The actual quiz-taking interface (runs in kiosk mode).
+
+**Major functionality**:
+
+**1. Initialization** (`loadQuizData`):
+- Fetches quiz data with all questions
+- Checks for existing in-progress attempt or creates new one
+- Loads latest autosave if resuming
+- Shuffles questions/answers if configured
+- Starts timer if time limit exists
+
+**2. Autosave** (`startAutoSave`):
+- Runs every 10 seconds via `setInterval`
+- Saves entire `answers` object to database as JSON
+- Prevents data loss if browser crashes
+
+**3. Timer** (`startTimer`):
+- Counts down from `time_limit_minutes`
+- Auto-submits when time reaches 0
+- Shows red warning when < 5 minutes remain
+
+**4. Answer handling** (`handleAnswerChange`):
+- Updates local state immediately
+- Calls `saveAnswerToDatabase` to persist to `student_answers` table
+- Handles different question types (MCQ single/multiple, true/false, text, numerical)
+
+**5. Auto-grading** (`autoGradeAttempt`):
+- Runs after submission
+- For objective questions (MCQ, true/false):
+  - Compares selected options with correct options
+  - Awards full points if match, 0 otherwise
+- For subjective questions (short answer, numerical):
+  - Leaves for teacher to grade manually
+- Calls `calculateAndUpdateScore` to sum total
+
+**6. Navigation**:
+- **Free mode**: Can jump to any question using navigator grid
+- **Linear mode**: Only Previous/Next buttons, no jumping
+- Question navigator shows: Current (blue), Answered (green), Unanswered (gray)
+
+**7. Submission** (`handleSubmit`):
+- Shows confirmation modal with attempt summary
+- Calculates time taken
+- Marks attempt as `submitted`
+- Runs auto-grading
+- Closes kiosk window (if Electron)
+- Navigates to results page
+
+**When it's accessed**: When student starts a quiz from `QuizzesPage`
+
+---
+
+### `src/pages/student/ResultsPage.tsx`
+**Purpose**: Displays student's quiz attempt history and scores.
+
+**Data displayed**:
+- Quiz name
+- Attempt number
+- Status (in_progress, submitted, graded)
+- Score (marks out of total)
+- Percentage
+- Date/time of attempt
+
+**Data loading**:
+- Fetches all attempts for current student
+- Loads quiz names asynchronously (for display)
+- Calculates quiz totals for percentage computation
+- Computes attempt numbers (in case `attempt_number` field is missing)
+
+**When it's accessed**: Student clicks "Results" in navigation
+
+---
+
+## 📁 `src/pages/teacher/`
+
+### `src/pages/teacher/Dashboard.tsx`
+**Purpose**: Main layout for teacher panel with navigation.
+
+**What it provides**:
+- Top navigation bar with links to: Courses, Quizzes, Grading
+- User info display
+- Sign out button
+- Nested routing for teacher sub-pages
+
+**Routes**:
+- `/teacher/courses` → `CoursesPage`
+- `/teacher/quizzes` → `QuizzesPage`
+- `/teacher/grading` → `GradingPage`
+
+**When it's active**: Whenever a teacher is logged in and navigates to `/teacher/*`
+
+---
+
+### `src/pages/teacher/CoursesPage.tsx`
+**Purpose**: Allows teachers to create and manage courses.
+
+**Features**:
+- **Course creation modal**:
+  - Title, description, course code, enrollment mode
+  - "Generate" button creates random 6-character code
+  - Enrollment modes: Open, By Code, By Invite
+  
+- **Course display**: Grid of course cards showing title, description, code, and active status
+
+**Data flow**:
+1. Loads teacher's courses on mount
+2. "Create Course" → opens modal
+3. On submit → `courseService.createCourse()`
+4. Reloads course list
+
+**When it's accessed**: Teacher clicks "Courses" in navigation
+
+---
+
+### `src/pages/teacher/QuizzesPage.tsx`
+**Purpose**: Quiz creation and question management interface.
+
+**Features**:
+
+**1. Quiz creation modal**:
+- Basic info: title, description, instructions
+- Time limit (minutes)
+- Max attempts
+- Navigation mode (free vs linear)
+- Checkboxes: shuffle questions, shuffle answers, show feedback, show correct answers
+
+**2. Question creation modal**:
+- Question type selector (MCQ single/multiple, True/False, Short Answer, Numerical)
+- Question text (textarea)
+- Points value
+- For MCQ: 4 option inputs with checkboxes to mark correct ones
+- For True/False: Dropdown to select correct answer
+
+**3. Quiz management**:
+- Select course from dropdown
+- View all quizzes for selected course
+- Click "View Questions" to expand question list
+- "Publish/Unpublish" button to control student visibility
+
+**Data flow**:
+1. Loads teacher's courses
+2. When course selected → loads quizzes for that course
+3. When quiz selected → loads questions for that quiz
+4. "Create Quiz" → creates quiz record
+5. "Add Question" → creates question + answer options
+
+**When it's accessed**: Teacher clicks "Quizzes" in navigation
+
+---
+
+### `src/pages/teacher/GradingPage.tsx`
+**Purpose**: View student attempts and export results.
+
+**Features**:
+
+**1. Filters**:
+- Course dropdown
+- Quiz dropdown (filtered by selected course)
+
+**2. Results table**:
+- Columns: Attempt #, Student Name, Student Roll Number, Quiz, Marks, Percentage
+- Fetches student profiles to display names and roll numbers
+- Calculates percentages using quiz totals
+
+**3. CSV Export**:
+- Uses `papaparse` library
+- Exports: Student Name, Roll Number, Quiz, Score
+- Downloads as `quiz-results-{quizId}-{timestamp}.csv`
+
+**Data flow**:
+1. Loads teacher's courses
+2. When course selected → loads quizzes
+3. When quiz selected → loads all attempts for that quiz
+4. Asynchronously loads student names, roll numbers, quiz names, and totals
+5. "Export to CSV" → generates and downloads CSV file
+
+**When it's accessed**: Teacher clicks "Grading" in navigation
+
+---
+
+## Summary of Key Interactions
+
+### Student takes a quiz:
+1. `QuizzesPage` → Student clicks "Start Quiz"
+2. `attemptService.createAttempt()` → Creates attempt record
+3. `electron/main.js` → Opens kiosk window
+4. `QuizAttemptPage` → Loads quiz and questions
+5. Every 10s → `attemptService.autosave()` saves progress
+6. On answer change → `attemptService.saveAnswer()` persists answer
+7. On submit → `autoGradeAttempt()` grades objective questions
+8. → `calculateAndUpdateScore()` computes total
+9. → Closes kiosk, navigates to `ResultsPage`
+
+### Teacher creates a quiz:
+1. `teacher/CoursesPage` → Creates course
+2. `teacher/QuizzesPage` → Creates quiz for that course
+3. → Adds questions with answer options
+4. → Publishes quiz
+5. Students can now see it in `student/QuizzesPage`
+
+### Teacher views results:
+1. `teacher/GradingPage` → Selects course and quiz
+2. → Loads all attempts
+3. → Displays scores and percentages
+4. → Exports to CSV for record-keeping
+
+---
+
+This architecture demonstrates a clean separation of concerns with services handling data operations, contexts managing global state, and pages focusing on UI logic.
